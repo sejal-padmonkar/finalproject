@@ -10,7 +10,12 @@ Authors@R:
 Description: provide text on what your project emphasizes and 
 	accomplishes in three or more complete sentences.
 Depends: R (>= 4.5.0)
-Suggests: knitr, testthat, rmarkdown, pkgdown
+Suggests: 
+    knitr,
+    testthat,
+    rmarkdown,
+    pkgdown,
+    quarto
 License: Artistic-2.0
 VignetteBuilder: quarto
 Encoding: UTF-8

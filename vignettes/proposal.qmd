@@ -38,32 +38,28 @@ Potential confounders are age, sex, race/ethnicity, socioeconomic status, smokin
 
 I plan to fit a multiple logistic regression to explore the relationship between physical activity and sleep. I will consider confounders, potential effect modification, and interaction terms while building this model. I plan to report the odds ratio and 95% confidence interval.
 
-## Vignette 2: Firearm laws and firearm mortality across US states
+## Vignette 2: Patterns in firearm legislative activity across US states
 
 ### Research question
 
-Is the number of firearm laws in effect in a state associated with the state's firearm mortality rate in the following year?
+How does firearm legislative activity vary across US states and over time, and do patterns differ between restrictive and permissive legislative actions?
 
 ### Data source
 
-The data are from the RAND database and CDC firearm mortality data. The RAND data is accessed here: <https://www.rand.org/pubs/tools/TLA243-2-v4.html> and the CDC firearm mortality data is accessed here: <https://www.cdc.gov/nchs/state-stats/deaths/homicide.html>.
+The data are from the RAND State Firearm Law Database, accessed here: [RAND State Firearm Law Database](https://www.rand.org/pubs/tools/TLA243-2-v4.html). The database contains records of firearm-related legislative actions across US states, including implementation, modification, and repeal of laws.
 
 ### Unit of analysis and population
 
-The unit of analysis is one state in one year. The population is US states over the years.
-
-### Exposure
-
-The exposure variable is the number of firearm laws in effect in a state-year, and it is a continuous count variable. The two datasets can be merged by state and year. State-years with missing law information will be excluded.
+The unit of analysis is a firearm legislative action. The population includes recorded firearm legislative actions across US states during the years covered by the database.
 
 ### Outcome
 
-The outcome variable is the number of firearm deaths in a state-year, and it is a discrete count.
+The primary outcome is the type and direction of firearm legislative activity. I will examine whether an action is restrictive or permissive and summarize the number of legislative actions by state and year. I will also examine differences in the frequency of implementation, modification, and repeal actions.
 
-### Confounders
+### Independent variables
 
-Some potential confounders are year, census region, state population, and the previous year's firearm mortality rate.
+The independent variables will include calendar year and census region. Calendar year will account for changes in legislative activity over time, while census region will capture geographic differences in firearm legislative patterns.
 
 ### Analysis
 
-I plan to fit a negative binomial regression (since this is count data) to explore the relationship between the number of firearm laws and firearm mortality. I will consider confounders, potential effect modification by region, and interaction terms while building this model. I plan to report the rate ratio and 95% confidence interval.
+I will use regression analysis to examine whether the direction of firearm legislative actions is associated with calendar year and census region. A logistic regression model will be used to estimate the odds that a recorded legislative action is restrictive rather than permissive. I will report odds ratios and 95% confidence intervals. I will also summarize legislative activity by state and year to describe geographic and patterns over time.

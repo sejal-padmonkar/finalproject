@@ -2,7 +2,11 @@
 
 ### All vignettes
 
+- [BST 260 Final Project
+  Analysis](https://sejal-padmonkar.github.io/finalproject/articles/final-project.md):
 - [Instructions for BST260 projects,
-  2026](https://github.com/vjcitn/bst260project-template/articles/instructions.md):
+  2026](https://sejal-padmonkar.github.io/finalproject/articles/instructions.md):
+- [BST 260 Final Project
+  Proposal](https://sejal-padmonkar.github.io/finalproject/articles/proposal.md):
 - [Stubs for BST260 projects,
-  2026](https://github.com/vjcitn/bst260project-template/articles/stubs.md):
+  2026](https://sejal-padmonkar.github.io/finalproject/articles/stubs.md):

@@ -1,0 +1,595 @@
+---
+title: "BST 260 Final Project Analysis"
+author: "Sejal Padmonkar"
+date: 12/17/2026
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: false
+execute:
+  echo: false
+editor: visual
+---
+
+## Research Question 1
+
+**Research question:** Is participation in moderate or vigorous physical activity associated with the odds of reporting trouble sleeping among US adults aged 20–40?
+
+**Source:** https://pmc.ncbi.nlm.nih.gov/articles/PMC11960219/
+
+### Data and exploratory analysis
+
+```{r}
+# Load NHANES package
+library(NHANES)
+library(dplyr)
+library(ggplot2)
+
+# Load NHANES dataset
+data("NHANES")
+
+# Assign dataset
+nhanes_data <- NHANES
+
+# Examine dataset
+head(nhanes_data)
+```
+
+The NHANES dataset was loaded into R to obtain the demographic and lifestyle variables for the analysis. Each observation represents an individual participant.
+
+### Define the study population
+
+```{r}
+# Restrict to adults aged 20-40
+nhanes_20_40 <- nhanes_data %>%
+  filter(Age >= 20, Age <= 40) %>%
+  select(Age, PhysActive, PhysActiveDays, SleepTrouble, Gender, Race1,
+         Education, HHIncome, BMI, Height, Weight, SmokeNow, Smoke100,
+         AlcoholDay, Alcohol12PlusYr, AlcoholYear)
+
+# Examine the resulting dataset
+dim(nhanes_20_40)
+head(nhanes_20_40)
+```
+
+The dataset is restricted to participants between the ages of 20 and 40 to match the target population specified in the research question. I kept variables representing physical activity, trouble sleeping, and potential confounders, including demographic characteristics, socioeconomic status, BMI, smoking, and alcohol consumption. The resulting dataset contains 2,846 participants.
+
+### Assess missing data
+
+```{r}
+library(tidyverse)
+
+# Count missing observations
+missing_summary <- nhanes_20_40 %>% summarize(across(everything(), ~ sum(is.na(.)))) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Missing_N") %>%
+  mutate(Missing_Percent = round(Missing_N / nrow(nhanes_20_40) * 100, 2))
+
+missing_summary
+
+# Check and recode missing values
+nhanes_20_40 <- nhanes_20_40 %>%
+  mutate(PhysActiveDays = if_else(PhysActive == "No" & is.na(PhysActiveDays), 0, PhysActiveDays))
+
+# Count missing observations by variable
+colSums(is.na(nhanes_20_40))
+
+# Check for data MCAR (missing completely at random)
+library(naniar)
+mcar_test(nhanes_20_40)
+```
+
+I assessed missing data across all variables included in the analysis. For participants reporting no physical activity, missing values for the number of physically active days were recoded to zero. I used the naniar package to evaluate whether the missing data were MCAR (missing completely at random, a very strong assumption). The test produced a statistic of 1194.43 with 223 degrees of freedom and a p-value below 0.001. This suggests that the data may not be missing completely at random (MCAR).
+
+```{r}
+# Examine missingness by physical activity status
+nhanes_20_40 %>%
+  group_by(PhysActive) %>%
+  summarize(
+    n = n(),
+    missing_days = sum(is.na(PhysActiveDays)),
+    percent_missing = mean(is.na(PhysActiveDays)) * 100,
+    .groups = "drop"
+  )
+# Examine missingness by smoking status
+nhanes_20_40 %>%
+  group_by(SmokeNow, .drop = FALSE) %>%
+  summarize(
+    n = n(),
+    .groups = "drop"
+  )
+
+table(nhanes_20_40$SmokeNow, useNA = "always")
+table(nhanes_20_40$AlcoholDay, useNA = "always")
+```
+
+I further examined missingness in physical activity days and smoking status to better understand the sources of missing data. Among participants reporting Yes for physical activity, 458 (26.60%) had missing values, whereas participants reporting no physical activity had no remaining missing values after recoding. I also observed that `SmokeNow` had 1,722 missing observations. Next, I decided to look at the skip coding to see whether this would reveal any patterns in the missing data.
+
+```{r}
+nhanes_20_40 <- nhanes_20_40 %>%
+  mutate(
+    SmokingStatus = case_when(
+      Smoke100 == "No" ~ "Never smoker",
+      Smoke100 == "Yes" & SmokeNow == "No" ~ "Former smoker",
+      Smoke100 == "Yes" & SmokeNow == "Yes" ~ "Current smoker",
+      TRUE ~ NA_character_
+    ),
+    SmokingStatus = factor(
+      SmokingStatus,
+      levels = c("Never smoker", "Former smoker", "Current smoker")
+    )
+  )
+
+table(nhanes_20_40$SmokingStatus, useNA = "always")
+```
+
+According to the NHANES documentation (accessed using ?NHANES), `SmokeNow` is only collected from participants who report having smoked at least 100 cigarettes during their lifetime (`Smoke100`). Participants who report never having smoked 100 cigarettes are assigned missing values for `SmokeNow` by design. To account for this skip pattern, I combined `Smoke100` and `SmokeNow` to create a new categorical smoking status variable: never smoker, former smoker, and current smoker. This allows me to keep smoking history without treating structurally missing values as missing observations.
+
+```{r}
+# Examine missingness in Education
+nhanes_20_40 %>%
+  group_by(Education, .drop = FALSE) %>%
+  summarize(n = n(), .groups = "drop")
+
+# Examine characteristics of participants with missing Education
+nhanes_20_40 %>%
+  filter(is.na(Education)) %>%
+  select(Age, Gender, Race1, HHIncome, BMI, PhysActive, SleepTrouble) %>%
+  distinct()
+
+# Examine missingness in HHIncome, BMI, and AlcoholDay
+nhanes_20_40 %>%
+  summarize(
+    Education_missing = sum(is.na(Education)),
+    HHIncome_missing = sum(is.na(HHIncome)),
+    BMI_missing = sum(is.na(BMI)),
+    AlcoholDay_missing = sum(is.na(AlcoholDay))
+  )
+
+# Compare characteristics by missingness in HHIncome, BMI, and AlcoholDay
+missingness_comparison <- function(data, variable) {
+  data %>%
+    mutate(Missing = is.na(.data[[variable]])) %>%
+    group_by(Missing) %>%
+    summarize(
+      n = n(),
+      mean_age = mean(Age, na.rm = TRUE),
+      percent_female = mean(Gender == "female", na.rm = TRUE) * 100,
+      percent_active = mean(PhysActive == "Yes", na.rm = TRUE) * 100,
+      percent_sleep_trouble = mean(SleepTrouble == "Yes", na.rm = TRUE) * 100,
+      .groups = "drop"
+    )
+}
+
+missingness_comparison(nhanes_20_40, "HHIncome")
+missingness_comparison(nhanes_20_40, "BMI")
+missingness_comparison(nhanes_20_40, "AlcoholDay")
+
+# Examine alcohol-related variables
+table(nhanes_20_40$Alcohol12PlusYr, useNA = "always")
+table(nhanes_20_40$AlcoholYear, useNA = "always")
+
+# Examine AlcoholDay missingness by alcohol consumption history
+table(
+  AlcoholYear = nhanes_20_40$AlcoholYear,
+  AlcoholDay_Missing = is.na(nhanes_20_40$AlcoholDay),
+  useNA = "always"
+)
+```
+
+Missing data were observed in Education (6 observations), household income (237 observations), BMI (16 observations), and alcohol consumption (829 observations). Education and BMI had relatively little missingness. Participants with missing household income were less likely to report physical activity than those with observed income, meaning that missingness may be associated with other observed variables. Alcohol consumption had the greatest amount of missingness.
+
+```{r}
+model_variables <- nhanes_20_40 %>%
+  select(
+    SleepTrouble,
+    PhysActive,
+    Age,
+    Gender,
+    Race1,
+    Education,
+    HHIncome,
+    BMI,
+    SmokingStatus
+  )
+
+# Count missing observations
+colSums(is.na(model_variables))
+
+# Complete-case sample size
+sum(complete.cases(model_variables))
+
+# Percentage retained
+mean(complete.cases(model_variables)) * 100
+```
+
+```{r}
+# Compare complete and incomplete cases
+nhanes_20_40 %>%
+  mutate(
+    Complete_Case = complete.cases(model_variables)
+  ) %>%
+  group_by(Complete_Case) %>%
+  summarize(
+    n = n(),
+    mean_age = mean(Age),
+    percent_female = mean(Gender == "female") * 100,
+    percent_active = mean(PhysActive == "Yes") * 100,
+    percent_sleep_trouble = mean(SleepTrouble == "Yes") * 100,
+    .groups = "drop"
+  )
+```
+
+The complete case analysis included 2,590 participants (91.0% of the original sample of young adults 20-40), excluding 256 participants with missing data for one or more covariates. Participants with incomplete data had lower proportions reporting physical activity (49.2% vs. 61.6%) and sleep trouble (11.3% vs. 20.6%) compared with complete cases. These differences suggest potential selection bias and represent a potential limitation for this analysis.
+
+### Create the complete-case analysis dataset
+
+```{r}
+# Create complete-case analysis dataset
+analysis_data <- nhanes_20_40 %>%
+  filter(complete.cases(model_variables))
+
+# Check sample size
+nrow(analysis_data)
+
+# Check exposure and outcome distributions
+table(analysis_data$PhysActive)
+table(analysis_data$SleepTrouble)
+```
+
+```{r}
+# Cross-tabulation of physical activity and sleep trouble
+activity_sleep_table <- table(
+  analysis_data$PhysActive,
+  analysis_data$SleepTrouble
+)
+
+activity_sleep_table
+
+# Row percentages
+prop.table(activity_sleep_table, margin = 1) * 100
+```
+
+In the unadjusted comparison, 20.3% of physically active participants reported trouble sleeping, compared with 21.0% of inactive participants. The difference between groups suggests a weak association between physical activity and sleep trouble. However, this comparison does not account for potential confounding variables.
+
+### Visualize sleep trouble by physical activity status
+
+The following plot compares the percentage of participants reporting trouble sleeping across physical activity groups. Exact binomial 95% confidence intervals are included to show the uncertainty around each group-specific estimate.
+
+```{r}
+# Summarize sleep trouble within each physical activity group
+sleep_plot_data <- analysis_data %>%
+  group_by(PhysActive) %>%
+  summarize(
+    n = n(),
+    sleep_trouble_n = sum(SleepTrouble == "Yes"),
+    proportion = mean(SleepTrouble == "Yes"),
+    lower_ci = binom.test(sleep_trouble_n, n)$conf.int[1],
+    upper_ci = binom.test(sleep_trouble_n, n)$conf.int[2],
+    .groups = "drop"
+  )
+
+# Plot the percentage reporting trouble sleeping
+ggplot(sleep_plot_data, aes(x = PhysActive, y = proportion)) +
+  geom_point(size = 3) +
+  geom_errorbar(
+    aes(ymin = lower_ci, ymax = upper_ci),
+    width = 0.12,
+    linewidth = 0.7
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(accuracy = 1),
+    limits = c(0, 1)
+  ) +
+  labs(
+    title = "Trouble Sleeping by Physical Activity Status",
+    subtitle = "Complete-case sample; points show proportions and bars show 95% exact binomial confidence intervals",
+    x = "Reported physical activity",
+    y = "Participants reporting trouble sleeping"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+### Fit the multivariable logistic regression model
+
+```{r}
+# Fit multivariable logistic regression model
+sleep_model <- glm(
+  SleepTrouble ~ PhysActive + Age + Gender + Race1 +
+    Education + HHIncome + BMI + SmokingStatus,
+  data = analysis_data,
+  family = binomial
+)
+
+# View model results
+summary(sleep_model)
+
+# Calculate adjusted odds ratios and 95% confidence intervals
+exp(cbind(
+  OR = coef(sleep_model),
+  confint(sleep_model)
+))
+```
+
+### Results and interpretation
+
+The multivariable logistic regression found no statistically significant association between physical activity and trouble sleeping after adjustment for age, gender, race/ethnicity, education, household income, BMI, and smoking status. Participants reporting physical activity had 1.07 times the adjusted odds of reporting trouble sleeping compared with inactive participants (95% CI: 0.86–1.33, p = 0.542) according to these sample data. Gender and smoking status were significantly associated with sleep trouble, with males reporting lower odds and former and current smokers reporting higher odds compared with each of their reference groups. A limitation of this analysis is the use of complete-case analysis to address missing data. Although 91.0% of participants had complete data, those excluded were less likely to report physical activity and trouble sleeping than those included in the analysis. These differences suggest that the complete-case sample may not fully represent the original study population, potentially introducing selection bias and affecting the estimated association. The MCAR test provided evidence against MCAR, but did not establish whether the data were MAR or MNAR. Therefore, the potential for bias due to missing data cannot be ruled out.
+
+## Research Question 2: Firearm Legislative Actions Over Time and Across Regions
+
+**Research question:** How does the likelihood that a recorded firearm legislative action is restrictive rather than permissive vary over time and across US census regions?
+
+**Source:** https://pmc.ncbi.nlm.nih.gov/articles/PMC11301056/
+
+### Load and prepare the RAND firearm law data
+
+```{r}
+library(janitor)
+library(readxl)
+library(dplyr)
+library(ggplot2)
+
+if (!exists("lawdat")) {
+  download.file("https://tinyurl.com/randgunlaw", (tf <- tempfile()))
+  lawdat <- read_xlsx(tf, 2)
+}
+
+# Clean column names
+lawdat <- lawdat %>%
+  clean_names()
+
+# Inspect the data
+dim(lawdat)
+names(lawdat)
+head(lawdat)
+```
+
+### Exploratory data analysis
+
+```{r}
+# Examine the outcome variable
+table(lawdat$effect, useNA = "ifany")
+
+# Check the number of missing values
+sum(is.na(lawdat$effect))
+
+# Examine the distribution of legislative action types
+table(lawdat$type_of_change, useNA = "ifany")
+
+# Check the number of unique states and years
+n_distinct(lawdat$state)
+range(lawdat$effective_date_year, na.rm = TRUE)
+```
+
+### Define census regions
+
+```{r}
+law_analysis <- lawdat %>%
+  filter(
+    effect %in% c("Restrictive", "Permissive"),
+    !is.na(effective_date_year),
+    !is.na(state_postal_abbreviation)
+  ) %>%
+  mutate(
+    restrictive = ifelse(effect == "Restrictive", 1, 0),
+    year = effective_date_year,
+    region = case_when(
+      state_postal_abbreviation %in% c(
+        "CT", "ME", "MA", "NH", "RI", "VT", "NJ", "NY", "PA"
+      ) ~ "Northeast",
+      state_postal_abbreviation %in% c(
+        "IL", "IN", "MI", "OH", "WI", "IA", "KS", "MN",
+        "MO", "NE", "ND", "SD"
+      ) ~ "Midwest",
+      state_postal_abbreviation %in% c(
+        "DE", "FL", "GA", "MD", "NC", "SC", "VA", "DC",
+        "WV", "AL", "KY", "MS", "TN", "AR", "LA", "OK", "TX"
+      ) ~ "South",
+      state_postal_abbreviation %in% c(
+        "AZ", "CO", "ID", "MT", "NV", "NM", "UT", "WY",
+        "AK", "CA", "HI", "OR", "WA"
+      ) ~ "West",
+      TRUE ~ NA_character_
+    ),
+    region = factor(region, levels = c(
+      "Northeast", "Midwest", "South", "West"
+    ))
+  )
+
+# Check the results
+table(law_analysis$region, useNA = "ifany")
+table(law_analysis$effect, law_analysis$region)
+```
+
+### Restrict the analysis period to 1970 onward
+
+Because relatively few legislative actions were recorded in earlier decades, I restricted the analysis to actions recorded in 1970 or later. This provides a period with a larger number of observations.
+
+```{r}
+law_recent <- law_analysis %>%
+  filter(year >= 1970)
+
+# Examine the restricted dataset
+dim(law_recent)
+range(law_recent$year)
+
+table(law_recent$effect)
+table(law_recent$region)
+```
+
+### Describe restrictive legislative actions over time
+
+```{r}
+yearly_effect <- law_recent %>%
+  group_by(year) %>%
+  summarize(
+    total_actions = n(),
+    restrictive_actions = sum(restrictive),
+    percent_restrictive = mean(restrictive) * 100,
+    .groups = "drop"
+  )
+
+ggplot(yearly_effect, aes(x = year, y = percent_restrictive)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "loess", se = TRUE) +
+  labs(
+    title = "Proportion of Restrictive Firearm Legislative Actions Over Time (1970–2025)",
+    x = "Year",
+    y = "Restrictive Actions (%)"
+  ) +
+  theme_minimal()
+
+region_effect <- law_recent %>%
+  group_by(region) %>%
+  summarize(
+    total_actions = n(),
+    restrictive_actions = sum(restrictive),
+    percent_restrictive = mean(restrictive) * 100,
+    .groups = "drop"
+  )
+
+region_effect
+```
+
+### Fit the logistic regression model
+
+I used logistic regression to examine whether calendar year and census region are associated with the likelihood that a recorded legislative action is restrictive rather than permissive.
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+# Prepare predictors
+law_recent <- law_recent %>%
+  mutate(
+    year_decade = (year - 2000) / 10,
+    region = relevel(region, ref = "Northeast")
+  )
+
+# Fit logistic regression with a linear year effect
+logit_model <- glm(
+  restrictive ~ year_decade + region,
+  data = law_recent,
+  family = binomial(link = "logit")
+)
+
+# Calculate state-clustered standard errors
+cluster_vcov <- vcovCL(
+  logit_model,
+  cluster = law_recent$state_postal_abbreviation,
+  type = "HC1"
+)
+
+# Display model results
+coeftest(logit_model, vcov. = cluster_vcov)
+```
+
+### Evaluate nonlinear time trends
+
+I also considered whether the relationship between calendar year and the likelihood of a restrictive legislative action was nonlinear. I compared a model with a linear year effect to one using a natural spline.
+
+```{r}
+library(splines)
+
+# Model with a linear year effect
+model_linear <- glm(
+  restrictive ~ year_decade + region,
+  data = law_recent,
+  family = binomial
+)
+
+# Model allowing a nonlinear year effect
+model_spline <- glm(
+  restrictive ~ ns(year, df = 3) + region,
+  data = law_recent,
+  family = binomial
+)
+
+# Compare model fit
+anova(model_linear, model_spline, test = "Chisq")
+
+AIC(model_linear, model_spline)
+```
+
+I used the likelihood ratio test and AIC to compare the nonlinear model with the linear model.
+
+### Final model and predicted probabilities
+
+Because the spline model provided a better fit than the linear model, I used it as the final model and calculated state-clustered standard errors.
+
+```{r}
+# Calculate state-clustered standard errors for the spline model
+spline_vcov <- vcovCL(
+  model_spline,
+  cluster = law_recent$state_postal_abbreviation,
+  type = "HC1"
+)
+
+# Display model results
+coeftest(model_spline, vcov. = spline_vcov)
+```
+
+I then generated predicted probabilities to visualize how the likelihood of a restrictive legislative action changes over time across census regions.
+
+```{r}
+# Generate predictions across the restricted years
+prediction_data <- expand.grid(
+  year = seq(
+    min(law_recent$year),
+    max(law_recent$year),
+    length.out = 200
+  ),
+  region = levels(law_recent$region)
+)
+
+# Predict probability of a restrictive action
+prediction_data$predicted_probability <- predict(
+  model_spline,
+  newdata = prediction_data,
+  type = "response"
+)
+
+# Plot predicted probabilities
+ggplot(
+  prediction_data,
+  aes(
+    x = year,
+    y = predicted_probability * 100,
+    color = region
+  )
+) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Predicted Probability of Restrictive Firearm Legislative Actions (1970–2025)",
+    x = "Year",
+    y = "Predicted Probability (%)",
+    color = "Census region"
+  ) +
+  theme_minimal()
+
+# Summarize legislative actions by decade
+decade_counts <- law_recent %>%
+  mutate(decade = floor(year / 10) * 10) %>%
+  group_by(decade) %>%
+  summarize(
+    total_actions = n(),
+    restrictive_actions = sum(restrictive),
+    percent_restrictive = mean(restrictive) * 100,
+    .groups = "drop"
+  )
+
+decade_counts
+```
+
+### Limitations
+
+This analysis examines recorded firearm legislative actions rather than the total number of firearm laws currently in effect. Therefore, the results cannot establish whether states with more restrictive laws have lower firearm mortality rates. Additionally, the number of recorded legislative actions varies across years and states, and multiple actions may come from the same state. State-clustered standard errors account for potential correlation among actions within states, but differences in the completeness of historical records may still affect the results.
+
+### Results and interpretation
+
+A nonlinear logistic regression model was used to examine the association between calendar year, census region, and the likelihood that a recorded firearm legislative action was restrictive rather than permissive. The nonlinear model provided a better fit than the linear model (likelihood ratio test p \< 0.001; AIC = 1,585.75 compared with 1,655.58).
+
+Compared with the Northeast, the odds of a restrictive legislative action were significantly lower in the Midwest (OR = 0.40, 95% CI: 0.20–0.80) and South (OR = 0.33, 95% CI: 0.17–0.67). The difference between the West and Northeast was not statistically significant (OR = 0.57, 95% CI: 0.29–1.15). Predicted probabilities suggested that restrictive actions became more likely between 1970 and 1990, decreased through approximately 2010, and increased again afterward.
+
+Overall, the results suggest that the likelihood of restrictive firearm legislative actions varies nonlinearly over time and across census regions. The Northeast had the highest predicted probability of restrictive actions, while the Midwest and South had significantly lower odds compared with the Northeast. These findings describe patterns among recorded legislative actions and do not establish differences in the total number of laws currently in effect or firearm mortality rates.
+
